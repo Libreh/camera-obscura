@@ -26,7 +26,7 @@ import de.tomalbrc.cameraobscura.util.Constants;
 import de.tomalbrc.cameraobscura.util.ImageUtils;
 import de.tomalbrc.cameraobscura.util.SimpleCodecDeserializer;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponentMap;
@@ -55,7 +55,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public class RPHelper {
-    public final static Map<Identifier, Texture> textureCache2 = new Reference2ObjectArrayMap<>();
+    public final static Map<Identifier, Texture> textureCache2 = new ConcurrentHashMap<>();
     final public static Gson gson = new GsonBuilder()
             .registerTypeAdapter(Identifier.class, new CachedIdentifierDeserializer())
             .registerTypeAdapter(Variant.class, new VariantDeserializer())
@@ -77,9 +77,9 @@ public class RPHelper {
             .registerTypeAdapter(Components.MediaData.class, new SimpleCodecDeserializer<>(Components.MediaData.CODEC))
 
             .create();
-    private static final Map<Identifier, RPModel> modelResources = new Reference2ObjectArrayMap<>();
-    private static final Map<BlockState, RPBlockState> blockStateResources = new Reference2ObjectArrayMap<>();
-    private static final Map<Identifier, byte[]> textureCache = new Reference2ObjectArrayMap<>();
+    private static final ConcurrentHashMap<Identifier, RPModel> modelResources = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<BlockState, RPBlockState> blockStateResources = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Identifier, byte[]> textureCache = new ConcurrentHashMap<>();
 
     public static void clearCache() {
         BuiltinEntityModels.initModels();
@@ -102,18 +102,16 @@ public class RPHelper {
 
     @Nullable
     public static RPBlockState loadBlockState(BlockState blockState) {
-        if (blockStateResources.containsKey(blockState)) {
-            return blockStateResources.get(blockState);
-        }
+        RPBlockState cached = blockStateResources.get(blockState);
+        if (cached != null) return cached;
 
         Identifier identifier = blockState.getBlock().builtInRegistryHolder().key().identifier();
         byte[] data = getBuilder().getAsset("assets/" + identifier.getNamespace() + "/blockstates/" + identifier.getPath() + ".json");
-        if (data != null) {
-            var resource = gson.fromJson(new InputStreamReader(new ByteArrayInputStream(data)), RPBlockState.class);
-            blockStateResources.put(blockState, resource);
-            return resource;
-        }
-        return null;
+        if (data == null) return null;
+
+        var resource = gson.fromJson(new InputStreamReader(new ByteArrayInputStream(data)), RPBlockState.class);
+        RPBlockState existing = blockStateResources.putIfAbsent(blockState, resource);
+        return existing != null ? existing : resource;
     }
 
     public static RPModel.View loadModelView(Identifier resourceLocation, Vector3fc blockRotation, boolean uvlock) {
@@ -121,17 +119,15 @@ public class RPHelper {
     }
 
     public static RPModel loadModel(Identifier resourceLocation) {
-        if (modelResources.containsKey(resourceLocation)) {
-            return modelResources.get(resourceLocation);
-        }
+        RPModel cached = modelResources.get(resourceLocation);
+        if (cached != null) return cached;
 
         byte[] data = getBuilder().getAsset("assets/" + resourceLocation.getNamespace() + "/models/" + resourceLocation.getPath() + ".json");
-        if (data != null) {
-            RPModel model = loadModel(new ByteArrayInputStream(data));
-            modelResources.put(resourceLocation, model);
-            return model;
-        }
-        return null;
+        if (data == null) return null;
+
+        RPModel model = loadModel(new ByteArrayInputStream(data));
+        RPModel existing = modelResources.putIfAbsent(resourceLocation, model);
+        return existing != null ? existing : model;
     }
 
     public static RPModel loadModel(InputStream inputStream) {
@@ -158,13 +154,13 @@ public class RPHelper {
     }
 
     private static byte[] loadTextureImage(Identifier path) throws Exception {
-        if (textureCache.containsKey(path)) {
-            return textureCache.get(path);
-        }
+        byte[] cached = textureCache.get(path);
+        if (cached != null) return cached;
 
         byte[] data = loadTextureBytes(path);
-        textureCache.put(path, data);
-        return data;
+        if (data == null) return null;
+        byte[] existing = textureCache.putIfAbsent(path, data);
+        return existing != null ? existing : data;
     }
 
     private static Texture getMapTexture(String m) {

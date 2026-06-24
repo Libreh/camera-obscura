@@ -14,10 +14,6 @@ import de.tomalbrc.cameraobscura.util.BuiltinModels;
 import de.tomalbrc.cameraobscura.util.Constants;
 import de.tomalbrc.cameraobscura.util.resource.RPHelper;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.longs.Long2ObjectArrayMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,6 +38,7 @@ import org.joml.Matrix4d;
 import org.jspecify.annotations.NonNull;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ChunkMeshCache {
     public static final int CHUNK_SIZE = 16;
@@ -49,15 +46,15 @@ public class ChunkMeshCache {
     private static final int BITS = 21;
     private static final long MASK = (1L << BITS) - 1;
 
-    public static final Map<Level, Long2ObjectMap<ChunkMesh>> CHUNK_CACHE = Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Long2ObjectMap<List<Mesh>> BLOCK_MESH_CACHE = new Long2ObjectOpenHashMap<>();
-    private static final Map<Level, Long2ReferenceOpenHashMap<ChunkAccess>> VANILLA_CHUNKS = new IdentityHashMap<>();
+    public static final Map<Level, ConcurrentHashMap<Long, ChunkMesh>> CHUNK_CACHE = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final ConcurrentHashMap<Long, List<Mesh>> BLOCK_MESH_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Level, ConcurrentHashMap<Long, ChunkAccess>> VANILLA_CHUNKS = Collections.synchronizedMap(new IdentityHashMap<>());
 
     public static class FastBlockGetter implements BlockAndLightGetter {
         private final LevelLightEngine lightEngine;
         private final int minY;
         private final int height;
-        Long2ReferenceOpenHashMap<ChunkAccess> chunkCache;
+        ConcurrentHashMap<Long, ChunkAccess> chunkCache;
 
         public FastBlockGetter(Level level) {
             this.lightEngine = level.getLightEngine();
@@ -105,6 +102,7 @@ public class ChunkMeshCache {
         }
 
         private @Nullable ChunkAccess getChunkAt(BlockPos pos) {
+            if (this.chunkCache == null) return null;
             int cx = pos.getX() >> 4;
             int cz = pos.getZ() >> 4;
             long packed = ((long) cx & 0xFFFFFFFFL) | (((long) cz & 0xFFFFFFFFL) << 32);
@@ -114,7 +112,7 @@ public class ChunkMeshCache {
 
     public static void onChunkLoaded(Level level, ChunkAccess chunk) {
         var packed = chunk.getPos().pack();
-        VANILLA_CHUNKS.computeIfAbsent(level, key -> new Long2ReferenceOpenHashMap<>()).put(packed,  chunk);
+        VANILLA_CHUNKS.computeIfAbsent(level, key -> new ConcurrentHashMap<>()).put(packed,  chunk);
     }
 
     public static void onChunkUnloaded(Level level, ChunkAccess chunk) {
@@ -136,12 +134,13 @@ public class ChunkMeshCache {
 
     @Nullable
     public static ChunkMeshCache.ChunkMesh getChunkMesh(Level level, long key) {
-        return CHUNK_CACHE.computeIfAbsent(level, k -> new Long2ObjectArrayMap<>()).get(key);
+        ConcurrentHashMap<Long, ChunkMesh> inner = CHUNK_CACHE.get(level);
+        return inner != null ? inner.get(key) : null;
     }
 
     @Nullable
     public static ChunkMeshCache.ChunkMesh putChunkMesh(Level level, long key, ChunkMesh chunkMesh) {
-        return CHUNK_CACHE.computeIfAbsent(level, k -> new Long2ObjectArrayMap<>()).put(key, chunkMesh);
+        return CHUNK_CACHE.computeIfAbsent(level, k -> new ConcurrentHashMap<>()).put(key, chunkMesh);
     }
 
     public static void onBlockChanged(Level level, BlockPos pos) {
@@ -503,7 +502,7 @@ public class ChunkMeshCache {
     public static class ChunkMesh {
         private final BlockPos origin;
         private final long key;
-        private boolean dirty = true;
+        private volatile boolean dirty = true;
         private volatile List<DrawCommand> drawCommands = List.of();
 
         ChunkMesh(BlockPos origin, long key) {

@@ -36,6 +36,7 @@ import org.joml.Vector3d;
 import org.slf4j.Logger;
 
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -108,7 +109,6 @@ public class WorldRenderer extends AbstractRenderer<BufferedImage> {
 
     public void updateChunksInRange(Level level, boolean forceAll) {
         long start = System.nanoTime();
-        int rebuiltCount = 0;
         int max = ModConfig.getInstance().maxChunkRebuildsPerTick;
 
         this.envinmentValues = EnvironmentValues.fromLevel(level, camera.position());
@@ -120,6 +120,7 @@ public class WorldRenderer extends AbstractRenderer<BufferedImage> {
         int cy = ChunkMeshCache.toChunkCoord(cameraPos.getY());
         int cz = ChunkMeshCache.toChunkCoord(cameraPos.getZ());
 
+        List<ChunkMeshCache.ChunkMesh> dirtyChunks = new ArrayList<>();
         for (int x = -chunkRadius; x <= chunkRadius; x++) {
             for (int y = -chunkRadius; y <= chunkRadius; y++) {
                 for (int z = -chunkRadius; z <= chunkRadius; z++) {
@@ -131,18 +132,25 @@ public class WorldRenderer extends AbstractRenderer<BufferedImage> {
                         ChunkMeshCache.putChunkMesh(level, key, chunkMesh);
                     }
 
-                    if (chunkMesh.isDirty() && (forceAll || rebuiltCount < max)) {
-                        ChunkMeshCache.rebuildChunk(level, chunkMesh);
-                        rebuiltCount++;
+                    if (chunkMesh.isDirty() && (forceAll || dirtyChunks.size() < max)) {
+                        dirtyChunks.add(chunkMesh);
                     }
                 }
             }
         }
 
+        if (!dirtyChunks.isEmpty()) {
+            List<CompletableFuture<Void>> futures = new ArrayList<>(dirtyChunks.size());
+            for (ChunkMeshCache.ChunkMesh mesh : dirtyChunks) {
+                futures.add(CompletableFuture.runAsync(() -> ChunkMeshCache.rebuildChunk(level, mesh), Constants.CHUNK_EXEC));
+            }
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        }
+
         if (ModConfig.getInstance().debug) {
             long duration = System.nanoTime() - start;
             double ms = duration / 1_000_000.0;
-            Platforms.get().getLogger().info("updateChunksInRange: {} ms ({} chunks rebuilt)", String.format("%.2f", ms), rebuiltCount);
+            Platforms.get().getLogger().info("updateChunksInRange: {} ms ({} chunks rebuilt)", String.format("%.2f", ms), dirtyChunks.size());
         }
     }
 
