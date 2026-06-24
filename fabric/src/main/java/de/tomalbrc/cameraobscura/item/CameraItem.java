@@ -3,6 +3,7 @@ package de.tomalbrc.cameraobscura.item;
 import de.tomalbrc.cameraobscura.Components;
 import de.tomalbrc.cameraobscura.CustomContent;
 import de.tomalbrc.cameraobscura.ModConfig;
+import de.tomalbrc.cameraobscura.event.PhotoCapturedCallback;
 import de.tomalbrc.cameraobscura.platform.Platforms;
 import de.tomalbrc.cameraobscura.renderer.VideoRenderer;
 import de.tomalbrc.cameraobscura.renderer.WorldRenderer;
@@ -157,6 +158,7 @@ public class CameraItem extends Item implements PolymerItem {
             BufferedImage raw = renderer.render();
             return Components.processImage(raw, colorMode, ditherMode);
         }, Constants.RENDER_EXEC).thenAcceptAsync(processed -> {
+            PhotoCapturedCallback.EVENT.invoker().onPhotoCaptured(player, processed);
             ServerLevel level = player.level();
             List<ItemStack> maps = ImageUtils.createMapItems(processed, level, null);
             for (ItemStack map : maps) {
